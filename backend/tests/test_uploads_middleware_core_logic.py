@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from deerflow.agents.middlewares.uploads_middleware import UploadsMiddleware
+from deerflow.agents.middlewares.uploads_middleware import UploadsMiddleware, _format_omitted_file_types
 from deerflow.config.paths import Paths
 from deerflow.uploads.companions import register_companion
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, message_content_to_text
@@ -63,6 +63,39 @@ def _current_uploads_block(content) -> str:
     match = re.search(r"<current_uploads>[\s\S]*?</current_uploads>", text)
     assert match is not None
     return match.group(0)
+
+
+# ---------------------------------------------------------------------------
+# _format_omitted_file_types
+# ---------------------------------------------------------------------------
+
+
+class TestFormatOmittedFileTypes:
+    @pytest.mark.parametrize(
+        ("files", "expected"),
+        [
+            ([], ""),
+            ([{"filename": "a.txt"}, {"filename": "b.txt"}], "2 .txt"),
+            (
+                [
+                    {"filename": "a.TXT"},
+                    {"filename": "b.pdf"},
+                    {"filename": "c.txt"},
+                    {"filename": "README"},
+                ],
+                "1 (no extension), 1 .pdf, 2 .txt",
+            ),
+        ],
+        ids=["empty", "single-type", "mixed-case-and-extensionless"],
+    )
+    def test_formats_stable_counts(self, files, expected):
+        assert _format_omitted_file_types(files) == expected
+
+    def test_neutralizes_blocked_tags_in_summary(self):
+        summary = _format_omitted_file_types([{"extension": ".<system>evil</system>"}])
+
+        assert "&lt;system&gt;" in summary
+        assert "<system>" not in summary
 
 
 # ---------------------------------------------------------------------------
@@ -215,6 +248,7 @@ class TestCreateFilesMessage:
         omitted = [self._new_file("extra.txt"), self._new_file("more.txt")]
         msg = mw._create_files_message([self._new_file()], omitted_files=omitted)
         assert "2 more file(s) from this message omitted from this context" in msg
+        assert "Omitted file types: 2 .txt" in msg
 
     def test_neutralizes_blocked_tags_in_omitted_extension_label(self, tmp_path):
         """Extension labels from omitted files must be neutralized."""
